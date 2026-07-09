@@ -1,0 +1,6 @@
+# GPU Agent 依赖
+# 该 agent 运行在每台 GPU 服务器上，负责检测硬件、采集指标、上报管理服务
+
+httpx==0.27.0
+psutil==5.9.8
+python-dotenv==1.0.1

@@ -1,0 +1,167 @@
+# ============================================
+# AI 通识实训平台 — CI/CD 流水线
+# ============================================
+
+stages:
+  - lint
+  - test
+  - build
+  - docker
+  - deploy
+
+variables:
+  DOCKER_REGISTRY: registry.internal/ai-training
+  DOCKER_DRIVER: overlay2
+
+# =========================
+# 前端
+# =========================
+frontend:lint:
+  stage: lint
+  image: node:18-alpine
+  before_script:
+    - cd frontend && npm ci
+  script:
+    - npm run lint
+  cache:
+    key: frontend-${CI_COMMIT_REF_SLUG}
+    paths:
+      - frontend/node_modules/
+
+frontend:type-check:
+  stage: lint
+  image: node:18-alpine
+  before_script:
+    - cd frontend && npm ci
+  script:
+    - npm run type-check
+  cache:
+    key: frontend-${CI_COMMIT_REF_SLUG}
+    paths:
+      - frontend/node_modules/
+
+frontend:test:
+  stage: test
+  image: node:18-alpine
+  before_script:
+    - cd frontend && npm ci
+  script:
+    - npm run test:coverage
+  cache:
+    key: frontend-${CI_COMMIT_REF_SLUG}
+    paths:
+      - frontend/node_modules/
+
+frontend:build:
+  stage: build
+  image: node:18-alpine
+  before_script:
+    - cd frontend && npm ci
+  script:
+    - npm run build
+  artifacts:
+    paths:
+      - frontend/dist/
+    expire_in: 1 week
+
+frontend:docker:
+  stage: docker
+  image: docker:24
+  services:
+    - docker:24-dind
+  before_script:
+    - docker login -u $CI_REGISTRY_USER -p $CI_REGISTRY_PASSWORD $DOCKER_REGISTRY
+  script:
+    - cd frontend
+    - docker build -t $DOCKER_REGISTRY/frontend:$CI_COMMIT_SHORT_SHA .
+    - docker push $DOCKER_REGISTRY/frontend:$CI_COMMIT_SHORT_SHA
+
+# =========================
+# Java 后端
+# =========================
+java:lint:
+  stage: lint
+  image: maven:3.9-eclipse-temurin-17
+  script:
+    - cd backend && mvn compile -q
+
+java:test:
+  stage: test
+  image: maven:3.9-eclipse-temurin-17
+  script:
+    - cd backend && mvn test
+
+java:build:
+  stage: build
+  image: maven:3.9-eclipse-temurin-17
+  script:
+    - cd backend && mvn package -DskipTests
+  artifacts:
+    paths:
+      - backend/*/target/*.jar
+    expire_in: 1 week
+
+java:docker:
+  stage: docker
+  image: docker:24
+  services:
+    - docker:24-dind
+  parallel:
+    matrix:
+      - SERVICE: [gateway, edu-svc, lab-svc, admin-svc]
+  before_script:
+    - docker login -u $CI_REGISTRY_USER -p $CI_REGISTRY_PASSWORD $DOCKER_REGISTRY
+  script:
+    - cd backend/$SERVICE
+    - docker build -t $DOCKER_REGISTRY/$SERVICE:$CI_COMMIT_SHORT_SHA .
+    - docker push $DOCKER_REGISTRY/$SERVICE:$CI_COMMIT_SHORT_SHA
+
+# =========================
+# Python 后端
+# =========================
+python:lint:
+  stage: lint
+  image: python:3.11-slim
+  before_script:
+    - pip install black isort
+  script:
+    - black --check backend/ai-svc/ backend/eval-svc/
+    - isort --check backend/ai-svc/ backend/eval-svc/
+
+python:test:
+  stage: test
+  image: python:3.11-slim
+  before_script:
+    - pip install -r backend/ai-svc/requirements.txt
+    - pip install -r backend/eval-svc/requirements.txt
+  script:
+    - cd backend/ai-svc && pytest
+    - cd backend/eval-svc && pytest
+
+python:docker:
+  stage: docker
+  image: docker:24
+  services:
+    - docker:24-dind
+  parallel:
+    matrix:
+      - SERVICE: [ai-svc, eval-svc]
+  before_script:
+    - docker login -u $CI_REGISTRY_USER -p $CI_REGISTRY_PASSWORD $DOCKER_REGISTRY
+  script:
+    - cd backend/$SERVICE
+    - docker build -t $DOCKER_REGISTRY/$SERVICE:$CI_COMMIT_SHORT_SHA .
+    - docker push $DOCKER_REGISTRY/$SERVICE:$CI_COMMIT_SHORT_SHA
+
+# =========================
+# 部署 (可选: 当分支为 main 时自动部署到 staging)
+# =========================
+deploy:staging:
+  stage: deploy
+  image: alpine:latest
+  only:
+    - main
+  script:
+    - echo "Deploying to staging environment..."
+    # TODO: kubectl apply / docker compose deploy
+  when: manual

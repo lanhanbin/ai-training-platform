@@ -1,0 +1,260 @@
+version: '3.8'
+
+# ============================================
+# AI 通识实训平台 — 本地开发环境
+# 一键启动: docker compose -f dev.yml up -d
+# ============================================
+
+services:
+  # ===== PostgreSQL 15 =====
+  postgres:
+    image: postgres:15-alpine
+    container_name: aitp-postgres
+    environment:
+      POSTGRES_DB: ai_training
+      POSTGRES_USER: aitp
+      POSTGRES_PASSWORD: aitp_dev_2024
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C"
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./init-db:/docker-entrypoint-initdb.d
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U aitp -d ai_training"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - aitp-net
+
+  # ===== Redis 7 =====
+  redis:
+    image: redis:7-alpine
+    container_name: aitp-redis
+    command: redis-server --appendonly yes --requirepass aitp_redis_2024
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "--raw", "incr", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - aitp-net
+
+  # ===== MinIO 对象存储 =====
+  minio:
+    image: minio/minio:latest
+    container_name: aitp-minio
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: aitp_admin
+      MINIO_ROOT_PASSWORD: aitp_minio_2024
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - aitp-net
+
+  # MinIO 桶初始化（一次性任务）
+  minio-init:
+    image: minio/mc:latest
+    container_name: aitp-minio-init
+    depends_on:
+      minio:
+        condition: service_healthy
+    entrypoint: >
+      /bin/sh -c "
+      mc alias set local http://minio:9000 aitp_admin aitp_minio_2024;
+      mc mb --ignore-existing local/teaching-resources;
+      mc mb --ignore-existing local/datasets;
+      mc mb --ignore-existing local/experiment-screenshots;
+      mc mb --ignore-existing local/report-attachments;
+      mc mb --ignore-existing local/user-avatars;
+      mc mb --ignore-existing local/course-covers;
+      mc mb --ignore-existing local/system-assets;
+      mc mb --ignore-existing local/model-weights;
+      mc mb --ignore-existing local/backups;
+      mc mb --ignore-existing local/exports;
+      mc mb --ignore-existing local/temp-uploads;
+      mc anonymous set download local/user-avatars;
+      mc anonymous set download local/course-covers;
+      mc anonymous set download local/system-assets;
+      mc anonymous set download local/teaching-resources;
+      mc ilm add --expiry-days 1 local/temp-uploads;
+      echo 'MinIO buckets initialized successfully';
+      "
+    networks:
+      - aitp-net
+
+  # Flyway 数据库迁移（自动执行SQL脚本）
+  flyway:
+    image: flyway/flyway:10-alpine
+    container_name: aitp-flyway
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ../db/migration:/flyway/sql
+    command: >
+      -url=jdbc:postgresql://postgres:5432/ai_training
+      -user=aitp
+      -password=aitp_dev_2024
+      -baselineOnMigrate=true
+      -baselineVersion=1
+      -locations=filesystem:/flyway/sql
+      migrate
+    networks:
+      - aitp-net
+
+  # ===== RabbitMQ 消息队列 =====
+  rabbitmq:
+    image: rabbitmq:3-management-alpine
+    container_name: aitp-rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: aitp
+      RABBITMQ_DEFAULT_PASS: aitp_mq_2024
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "check_port_connectivity"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - aitp-net
+
+  # ===== Elasticsearch 8 =====
+  elasticsearch:
+    image: elasticsearch:8.12.2
+    container_name: aitp-elasticsearch
+    environment:
+      discovery.type: single-node
+      ES_JAVA_OPTS: "-Xms512m -Xmx512m"
+      xpack.security.enabled: "false"
+      xpack.security.enrollment.enabled: "false"
+    ports:
+      - "9200:9200"
+    volumes:
+      - es_data:/usr/share/elasticsearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s http://localhost:9200/_cluster/health | grep -q 'green\|yellow'"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+    networks:
+      - aitp-net
+
+  # ===== NACOS 服务注册与配置中心 =====
+  nacos:
+    image: nacos/nacos-server:v2.3.0
+    container_name: aitp-nacos
+    environment:
+      MODE: standalone
+      PREFER_HOST_MODE: hostname
+      SPRING_DATASOURCE_PLATFORM: ""
+    ports:
+      - "8848:8848"
+      - "9848:9848"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s http://localhost:8848/nacos/v1/console/health/readiness"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - aitp-net
+
+  # ===== vLLM (CPU 模式 — 开发调试) =====
+  # 正式环境替换为 GPU 版本的 vLLM 部署
+  vllm-mock:
+    image: python:3.11-slim
+    container_name: aitp-vllm-mock
+    command: >
+      sh -c "echo 'vLLM Mock Server running on port 8000 (dev mode)' &&
+             python -c \"
+import http.server, json
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        self.send_response(200)
+        self.send_header('Content-Type','text/event-stream')
+        self.end_headers()
+        self.wfile.write(b'data: {\\\"choices\\\":[{\\\"delta\\\":{\\\"content\\\":\\\"[DEV] 模型推理Mock响应\\\\n\\\"}}]}\\n\\n')
+        self.wfile.write(b'data: [DONE]\\n\\n')
+    def do_GET(self):
+        if '/v1/models' in self.path:
+            self.send_response(200)
+            self.send_header('Content-Type','application/json')
+            self.end_headers()
+            models = {\\\"data\\\":[{\\\"id\\\":\\\"deepseek-v2\\\"},{\\\"id\\\":\\\"qwen-7b\\\"},{\\\"id\\\":\\\"chatglm3-6b\\\"}]}
+            self.wfile.write(json.dumps(models).encode())
+            return
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b'{\\\"status\\\":\\\"ok\\\"}')
+server = http.server.HTTPServer(('0.0.0.0',8000), Handler)
+server.serve_forever()
+             \""
+    ports:
+      - "8000:8000"
+      - "8001:8001"
+      - "8002:8002"
+    networks:
+      - aitp-net
+
+  # ===== Milvus 向量数据库 (Standalone) =====
+  etcd:
+    image: quay.io/coreos/etcd:v3.5.5
+    container_name: aitp-etcd
+    environment:
+      ETCD_AUTO_COMPACTION_MODE: revision
+      ETCD_AUTO_COMPACTION_RETENTION: "1000"
+      ETCD_QUOTA_BACKEND_BYTES: "4294967296"
+      ETCD_SNAPSHOT_COUNT: "50000"
+    command: etcd -advertise-client-urls=http://127.0.0.1:2379 -listen-client-urls http://0.0.0.0:2379 --data-dir /etcd
+    volumes:
+      - etcd_data:/etcd
+    networks:
+      - aitp-net
+
+  milvus:
+    image: milvusdb/milvus:v2.3.3
+    container_name: aitp-milvus
+    command: ["milvus", "run", "standalone"]
+    environment:
+      ETCD_ENDPOINTS: etcd:2379
+      MINIO_ADDRESS: minio:9000
+    depends_on:
+      - etcd
+      - minio
+    ports:
+      - "19530:19530"
+    volumes:
+      - milvus_data:/var/lib/milvus
+    networks:
+      - aitp-net
+
+volumes:
+  postgres_data:
+  redis_data:
+  minio_data:
+  rabbitmq_data:
+  es_data:
+  etcd_data:
+  milvus_data:
+
+networks:
+  aitp-net:
+    driver: bridge

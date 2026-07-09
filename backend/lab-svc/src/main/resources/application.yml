@@ -1,0 +1,40 @@
+spring:
+  application:
+    name: lab-svc
+  datasource:
+    url: jdbc:postgresql://localhost:5432/ai_training
+    username: aitp
+    password: aitp_dev_2024
+    driver-class-name: org.postgresql.Driver
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    show-sql: false
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    baseline-on-migrate: true
+
+server:
+  port: 8082
+
+auth.jwt:
+  secret: aitp-jwt-secret-key-2024-please-change-in-production
+
+spring.cloud.nacos.discovery:
+  server-addr: localhost:8848
+
+lab:
+  container:
+    default-timeout: 7200
+    max-cpu: 8.0
+    max-memory: 16384
+    max-gpu-memory: 32768
+  minio:
+    endpoint: http://localhost:9000
+    access-key: aitp_admin
+    secret-key: aitp_minio_2024
+
+logging:
+  level:
+    com.aitp: DEBUG

@@ -1,0 +1,67 @@
+spring:
+  application:
+    name: gateway
+
+server:
+  port: 8080
+
+# JWT 认证配置（与 admin-svc 保持一致）
+auth:
+  jwt:
+    secret: aitp-jwt-secret-key-2024-please-change-in-production
+    access-expire-minutes: 30
+    refresh-expire-days: 7
+
+spring.cloud.nacos.discovery:
+  server-addr: localhost:8848
+
+spring.cloud.gateway:
+  routes:
+    # 前端静态资源（开发环境代理）
+    - id: frontend
+      uri: http://localhost:3000
+      predicates:
+        - Path=/
+      order: 10
+    # 认证服务
+    - id: auth
+      uri: lb://admin-svc
+      predicates:
+        - Path=/api/auth/login,/api/auth/refresh,/api/auth/register,/api/auth/logout,/api/auth/me
+    # 教学服务
+    - id: edu-svc
+      uri: lb://edu-svc
+      predicates:
+        - Path=/api/courses/**,/api/assignments/**,/api/exams/**,/api/learning/**
+    # 实训服务
+    - id: lab-svc
+      uri: lb://lab-svc
+      predicates:
+        - Path=/api/labs/**
+    # AI 能力服务
+    - id: ai-svc
+      uri: http://localhost:8083
+      predicates:
+        - Path=/api/ai/**
+    # 评测服务
+    - id: eval-svc
+      uri: http://localhost:8084
+      predicates:
+        - Path=/api/eval/**
+    # 管理服务
+    - id: admin-svc
+      uri: lb://admin-svc
+      predicates:
+        - Path=/api/admin/**
+
+  default-filters:
+    - DedupeResponseHeader=Access-Control-Allow-Origin Access-Control-Allow-Credentials
+
+  globalcors:
+    cors-configurations:
+      '[/**]':
+        allowedOrigins: "http://localhost:3000"
+        allowedMethods: "*"
+        allowedHeaders: "*"
+        allowCredentials: true
+        exposedHeaders: "*"

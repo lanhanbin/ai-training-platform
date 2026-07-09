@@ -1,0 +1,40 @@
+spring:
+  application:
+    name: edu-svc
+  profiles:
+    active: dev
+  datasource:
+    url: jdbc:postgresql://localhost:5432/ai_training
+    username: aitp
+    password: aitp_dev_2024
+    driver-class-name: org.postgresql.Driver
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    show-sql: false
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.PostgreSQLDialect
+        format_sql: true
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    baseline-on-migrate: true
+    table: flyway_edu_history
+
+server:
+  port: 8081
+
+spring.cloud.nacos.discovery:
+  server-addr: localhost:8848
+
+# JWT 配置（与 Gateway 保持一致）
+auth:
+  jwt:
+    secret: aitp-jwt-secret-key-2024-please-change-in-production
+    access-expire-minutes: 30
+    refresh-expire-days: 7
+
+logging:
+  level:
+    com.aitp: DEBUG

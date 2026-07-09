@@ -1,0 +1,38 @@
+spring:
+  application:
+    name: admin-svc
+  datasource:
+    url: jdbc:postgresql://localhost:5432/ai_training
+    username: aitp
+    password: aitp_dev_2024
+    driver-class-name: org.postgresql.Driver
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    show-sql: false
+    properties:
+      hibernate:
+        format_sql: true
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    baseline-on-migrate: true
+    table: flyway_admin_history
+
+server:
+  port: 8085
+
+spring.cloud.nacos.discovery:
+  server-addr: localhost:8848
+
+# JWT 认证配置
+auth:
+  jwt:
+    secret: aitp-jwt-secret-key-2024-please-change-in-production
+    access-expire-minutes: 30
+    refresh-expire-days: 7
+
+logging:
+  level:
+    com.aitp: DEBUG
+    org.springframework.security: INFO
